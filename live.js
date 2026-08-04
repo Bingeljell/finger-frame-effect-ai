@@ -507,44 +507,148 @@ function drawPixelated(w, h) {
   ctx.restore();
 }
 
+function preparePixelFrame(w, h, targetWidth = 256, filter = "none") {
+  const pw = Math.min(targetWidth, w);
+  const ph = Math.max(1, Math.round((pw * h) / w));
+  if (pixelCanvas.width !== pw || pixelCanvas.height !== ph) {
+    pixelCanvas.width = pw;
+    pixelCanvas.height = ph;
+  }
+  pixelCtx.save();
+  pixelCtx.clearRect(0, 0, pw, ph);
+  pixelCtx.filter = filter;
+  drawMirrored(pixelCtx, pw, ph);
+  pixelCtx.restore();
+  return { pw, ph };
+}
+
+function drawPixelStyle(style, w, h) {
+  const inputFilter =
+    style === "watercolor" ? "blur(1.4px) saturate(0.82) brightness(1.08)" : "none";
+  const { pw, ph } = preparePixelFrame(w, h, 256, inputFilter);
+  const image = pixelCtx.getImageData(0, 0, pw, ph);
+  const data = image.data;
+  const source = new Uint8ClampedArray(data);
+  const luma = (index) =>
+    source[index] * 0.299 + source[index + 1] * 0.587 + source[index + 2] * 0.114;
+
+  for (let y = 0; y < ph; y++) {
+    for (let x = 0; x < pw; x++) {
+      const i = (y * pw + x) * 4;
+      const right = (y * pw + Math.min(pw - 1, x + 1)) * 4;
+      const down = (Math.min(ph - 1, y + 1) * pw + x) * 4;
+      const here = luma(i);
+      const gx = Math.abs(here - luma(right));
+      const gy = Math.abs(here - luma(down));
+      const edge = gx + gy;
+
+      if (style === "anime") {
+        if (edge > 42) {
+          data[i] = 20;
+          data[i + 1] = 24;
+          data[i + 2] = 38;
+        } else {
+          const average = (source[i] + source[i + 1] + source[i + 2]) / 3;
+          const step = 48;
+          data[i] = Math.round((average + (source[i] - average) * 1.45) / step) * step;
+          data[i + 1] =
+            Math.round((average + (source[i + 1] - average) * 1.45) / step) * step;
+          data[i + 2] =
+            Math.round((average + (source[i + 2] - average) * 1.45) / step) * step;
+        }
+      } else if (style === "cyberpunk") {
+        const glow = Math.min(255, edge * 4.2);
+        const base = Math.min(30, here * 0.1);
+        data[i] = base + glow * (gy >= gx ? 1 : 0.28);
+        data[i + 1] = base + glow * 0.82;
+        data[i + 2] = base + glow * (gx > gy ? 1 : 0.52);
+      } else {
+        const grain = ((x * 17 + y * 29) % 13) - 6;
+        const step = 26;
+        data[i] = Math.round((source[i] * 0.72 + 255 * 0.28 + grain) / step) * step;
+        data[i + 1] =
+          Math.round((source[i + 1] * 0.72 + 255 * 0.28 + grain) / step) * step;
+        data[i + 2] =
+          Math.round((source[i + 2] * 0.72 + 255 * 0.28 + grain) / step) * step;
+      }
+    }
+  }
+
+  pixelCtx.putImageData(image, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  if (style === "cyberpunk") {
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha *= 0.62;
+    ctx.filter = "blur(5px) saturate(1.6)";
+    ctx.drawImage(pixelCanvas, 0, 0, w, h);
+    ctx.globalAlpha = presence;
+    ctx.filter = "none";
+  }
+  ctx.drawImage(pixelCanvas, 0, 0, w, h);
+  ctx.restore();
+}
+
+function drawPrismSlices(w, h, t) {
+  const { pw, ph } = preparePixelFrame(w, h, 384, "saturate(1.55) contrast(1.06)");
+  const slices = 22;
+  const sourceSlice = ph / slices;
+  const destinationSlice = h / slices;
+  ctx.save();
+  for (let i = 0; i < slices; i++) {
+    const offset = Math.sin(t * 2.4 + i * 0.72) * 13;
+    ctx.drawImage(
+      pixelCanvas,
+      0,
+      i * sourceSlice,
+      pw,
+      sourceSlice + 1,
+      offset,
+      i * destinationSlice,
+      w,
+      destinationSlice + 2
+    );
+  }
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha *= 0.22;
+  ctx.filter = `hue-rotate(${Math.round((t * 65) % 360)}deg)`;
+  ctx.drawImage(pixelCanvas, -8, 0, w, h);
+  ctx.drawImage(pixelCanvas, 8, 0, w, h);
+  ctx.restore();
+}
+
 function drawLocalEffect(q, w, h) {
   const t = performance.now() / 1000;
   const palette = EFFECT_PALETTES[effect];
 
   switch (effect) {
     case "anime":
-      ctx.filter = "saturate(1.75) contrast(1.3) brightness(1.08)";
-      drawMirrored(ctx, w, h);
-      ctx.filter = "none";
+      drawPixelStyle("anime", w, h);
       ctx.save();
-      ctx.globalAlpha *= 0.22;
+      ctx.globalAlpha *= 0.18;
       ctx.globalCompositeOperation = "multiply";
       ctx.fillStyle = halftonePattern;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
-      fillEffectWash(w, h, palette, 0.16);
+      fillEffectWash(w, h, palette, 0.1);
       drawCuteParticles(q, t);
       break;
     case "cyberpunk":
-      ctx.filter = "hue-rotate(185deg) saturate(2.1) contrast(1.25) brightness(0.9)";
-      drawMirrored(ctx, w, h);
-      ctx.filter = "none";
-      fillEffectWash(w, h, palette, 0.34);
+      drawPixelStyle("cyberpunk", w, h);
+      fillEffectWash(w, h, palette, 0.16);
       ctx.save();
-      ctx.globalAlpha *= 0.34;
+      ctx.globalAlpha *= 0.42;
       ctx.fillStyle = scanlinePattern;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
       drawCuteParticles(q, t);
       break;
     case "watercolor":
-      ctx.filter = "blur(1.2px) saturate(0.82) contrast(0.86) brightness(1.15)";
-      drawMirrored(ctx, w, h);
-      ctx.filter = "none";
-      fillEffectWash(w, h, palette, 0.22);
+      drawPixelStyle("watercolor", w, h);
+      fillEffectWash(w, h, palette, 0.12);
       ctx.save();
-      ctx.globalAlpha *= 0.38;
-      ctx.globalCompositeOperation = "soft-light";
+      ctx.globalAlpha *= 0.58;
+      ctx.globalCompositeOperation = "multiply";
       ctx.fillStyle = paperPattern;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
@@ -561,10 +665,8 @@ function drawLocalEffect(q, w, h) {
       ctx.restore();
       break;
     case "custom":
-      ctx.filter = `hue-rotate(${Math.round((t * 42) % 360)}deg) saturate(1.75) contrast(1.08)`;
-      drawMirrored(ctx, w, h);
-      ctx.filter = "none";
-      fillEffectWash(w, h, palette, 0.28);
+      drawPrismSlices(w, h, t);
+      fillEffectWash(w, h, palette, 0.2);
       drawCuteParticles(q, t, true);
       break;
     case "movie3d":
