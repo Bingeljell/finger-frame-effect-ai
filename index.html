@@ -65,6 +65,21 @@
       margin: 0 auto;
     }
     .sub b { color: #fff; font-weight: 600; }
+    .mode-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 15px;
+      padding: 9px 14px;
+      border: 1px solid rgba(255, 194, 75, 0.3);
+      border-radius: 999px;
+      background: rgba(255, 194, 75, 0.08);
+      color: #ffd47a;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .mode-link:hover { background: rgba(255, 194, 75, 0.14); }
 
     /* ---- cards & steps ---- */
     .card {
@@ -255,6 +270,7 @@
       AI-animated version of you living inside the frame, tracked to your
       fingers.
     </div>
+    <a class="mode-link" href="live.html">⚡ Switch to live camera + live AI</a>
   </header>
 
   <div class="card" id="panel">
@@ -313,7 +329,7 @@
 
   <footer>
     Gemini Omni Flash · MediaPipe hand tracking · runs entirely in your browser<br />
-    <a href="https://sophiamyang.github.io/finger-frame-effect/" target="_blank" rel="noopener">live-camera sibling app</a>
+    <a href="live.html">live camera + live AI mode</a>
     ·
     <a href="https://github.com/sophiamyang/finger-frame-effect-ai" target="_blank" rel="noopener">source on GitHub</a>
   </footer>

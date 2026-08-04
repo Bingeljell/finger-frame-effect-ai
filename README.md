@@ -61,8 +61,32 @@ Any static server works:
 python3 -m http.server 8124
 ```
 
-Then open http://localhost:8124. A `?src=<file>` query param loads a video
-from the server directory (dev convenience).
+Then open http://localhost:8124. The home page keeps the recorded-video
+workflow, and http://localhost:8124/live.html opens the live camera + live AI
+mode. A `?src=<file>` query param loads a video into recorded mode (dev
+convenience). `live.html?demo` runs a synthetic camera and fake hand landmarks
+so the live compositor can be tested without camera permission or an API key.
+
+## Live camera + live AI
+
+Live mode is adapted from
+[finger-frame-effect-lucy](https://github.com/sophiamyang/finger-frame-effect-lucy).
+It sends the webcam stream to Decart Lucy 2.5 over WebRTC and composites the
+returned AI stream inside the MediaPipe-tracked finger frame. Style buttons
+update the running AI session without reconnecting.
+
+A Decart API key is required only for the generative AI stream. Without one,
+live mode provides six distinct animated Canvas effects: cinematic candy color,
+anime halftones, cyberpunk neon, watercolor texture, a block mosaic, and a
+rainbow sparkle mode. Camera capture, hand tracking, compositing, and these
+presets are free and make no paid API calls. The recorded mode separately
+requires a Gemini API key only when using its Gemini restyle step; its
+placeholder mode is also free.
+
+Decart gives new accounts evaluation credits, then bills realtime generation
+per active second. The direct browser key entry in this static demo is intended
+for local experimentation. A deployed app should mint short-lived Decart client
+tokens from a backend instead of exposing a permanent API key in browser code.
 
 ## CLI alternative (Python)
 

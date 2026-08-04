@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Finger Frame Live AI</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      background: #0a0a0c;
+      color: #eee;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      overflow: hidden;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: 12px;
+    }
+    video { display: none; }
+
+    #status {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      align-items: center;
+      justify-content: center;
+      background: #0a0a0c;
+      z-index: 10;
+      transition: opacity 0.4s;
+      text-align: center;
+      padding: 24px;
+    }
+    #status.hidden { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 28px; height: 28px;
+      border: 3px solid #333;
+      border-top-color: #eee;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #hint {
+      position: fixed;
+      left: 0; right: 0;
+      bottom: 84px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+      transition: opacity 0.4s;
+      z-index: 5;
+      animation: hint-float 3.2s ease-in-out infinite;
+    }
+    #hint.hidden { opacity: 0; }
+    #hint-text {
+      font-size: 15px;
+      color: rgba(255,255,255,0.9);
+      text-shadow: 0 1px 6px rgba(0,0,0,0.8);
+      animation: hint-pulse 2.4s ease-in-out infinite;
+    }
+    @keyframes hint-pulse {
+      0%, 100% { opacity: 0.65; }
+      50% { opacity: 1; }
+    }
+    @keyframes hint-float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-5px); }
+    }
+
+    #live-pill {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 7;
+      display: none;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: rgba(20,20,24,0.72);
+      border: 1px solid rgba(255,255,255,0.12);
+      backdrop-filter: blur(12px);
+    }
+    #live-pill.on { display: inline-flex; }
+    #live-pill .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #4ade80;
+      animation: hint-pulse 1.6s ease-in-out infinite;
+    }
+    #live-pill.connecting .dot { background: #ffc24b; }
+    #live-pill.error .dot { background: #ff6b5e; animation: none; }
+    #live-pill.local .dot { background: #c084fc; }
+
+    #key-btn {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 7;
+      appearance: none;
+      border: 1px solid rgba(255,255,255,0.12);
+      background: rgba(20,20,24,0.72);
+      backdrop-filter: blur(12px);
+      border-radius: 12px;
+      font-size: 18px;
+      padding: 8px 12px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    #key-btn:hover { background: rgba(255,255,255,0.1); }
+
+    #recorded-link {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 7;
+      color: rgba(255,255,255,0.82);
+      background: rgba(20,20,24,0.72);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 999px;
+      padding: 8px 13px;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+      backdrop-filter: blur(12px);
+    }
+    #recorded-link:hover { background: rgba(255,255,255,0.1); }
+
+    #key-panel {
+      position: fixed;
+      top: 64px;
+      right: 16px;
+      width: 330px;
+      max-width: calc(100vw - 32px);
+      z-index: 8;
+      background: rgba(24,24,30,0.95);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 16px;
+      padding: 18px;
+      transition: opacity 0.2s, transform 0.2s;
+    }
+    #key-panel.hidden {
+      opacity: 0;
+      transform: translateY(-8px);
+      pointer-events: none;
+    }
+    #key-panel h3 { font-size: 15px; margin-bottom: 8px; }
+    #key-panel p { font-size: 12.5px; color: rgba(255,255,255,0.7); line-height: 1.5; margin-bottom: 10px; }
+    #key-panel a { color: #8ab4ff; }
+    #key-panel input[type="password"], #key-panel textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.15);
+      background: rgba(0,0,0,0.35);
+      color: #eee;
+      font-size: 13px;
+      margin-bottom: 10px;
+      font-family: ui-monospace, monospace;
+      resize: vertical;
+    }
+    #key-panel textarea { font-family: inherit; }
+    #key-panel .remember {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: rgba(255,255,255,0.75);
+      margin-bottom: 12px;
+      cursor: pointer;
+    }
+    #key-panel .row { display: flex; gap: 8px; margin-bottom: 10px; }
+    #key-panel .row button {
+      flex: 1;
+      appearance: none;
+      border: none;
+      border-radius: 9px;
+      padding: 8px 0;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    #key-save { background: #fff; color: #111; }
+    #key-clear { background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.8); }
+    #key-panel .note { font-size: 11.5px; color: rgba(255,255,255,0.45); margin-bottom: 0; }
+
+    #toolbar {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: calc(100vw - 24px);
+      gap: 8px;
+      padding: 8px;
+      background: rgba(20,20,24,0.72);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px;
+      z-index: 6;
+    }
+    #toolbar button {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: rgba(255,255,255,0.75);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+      font-family: inherit;
+    }
+    #toolbar button:hover { background: rgba(255,255,255,0.08); }
+    #toolbar button.active {
+      background: #fff;
+      color: #111;
+    }
+    #toolbar button .key {
+      opacity: 0.5;
+      font-weight: 400;
+      margin-right: 5px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <div id="status">
+    <div class="spinner"></div>
+    <div id="status-text">Loading hand tracker…</div>
+  </div>
+
+  <div id="stage">
+    <video id="video" autoplay playsinline muted></video>
+    <video id="lucy" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div id="hint">
+    <div id="hint-text">Frame your shot 🎬 — both hands up, thumbs and index fingers out.</div>
+  </div>
+
+  <div id="live-pill"><span class="dot"></span><span id="live-text">LIVE</span></div>
+
+  <a id="recorded-link" href="index.html">🎬 Recorded mode</a>
+
+  <div id="toolbar"></div>
+
+  <button id="key-btn" title="Decart API key">🔑</button>
+  <div id="key-panel" class="hidden">
+    <h3>Decart API key</h3>
+    <p>
+      The window shows a <strong>live AI world</strong> generated in real time
+      by <a href="https://docs.platform.decart.ai/models/realtime/lucy-2.5" target="_blank" rel="noopener">Decart Lucy 2.5</a>
+      (30fps video-to-video over WebRTC). Get a key at
+      <a href="https://platform.decart.ai/" target="_blank" rel="noopener">platform.decart.ai</a>.
+    </p>
+    <input id="key-input" type="password" placeholder="your Decart API key" autocomplete="off" />
+    <label class="remember">
+      <input type="checkbox" id="key-remember" /> Remember on this device
+    </label>
+    <h3>Optional custom AI prompt</h3>
+    <textarea id="style-custom" rows="3"
+      placeholder="Used for Rainbow when Decart is connected. Lucy works best with templates such as 'Change the style of the video to stained glass: …' or 'Add floating lanterns to the background.'"></textarea>
+    <div class="row">
+      <button id="key-save">Save &amp; connect</button>
+      <button id="key-clear">Clear</button>
+    </div>
+    <p class="note">
+      Your key stays in your browser and is used only for the WebRTC session
+      with Decart. Without a key, every preset runs as a distinct local Canvas
+      effect — no paid API calls.
+    </p>
+  </div>
+
+  <script type="module" src="live.js"></script>
+</body>
+</html>
