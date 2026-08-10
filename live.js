@@ -57,12 +57,12 @@ const EFFECTS = [
       "surfaces, holographic signs in the background.",
   },
   {
-    id: "watercolor",
-    label: "Watercolor",
+    id: "paper",
+    label: "Paper Cut",
     prompt:
-      "Change the style of the video to a watercolor painting: soft loose " +
-      "brushstrokes, gentle color bleeds, visible paper texture, muted " +
-      "pastel palette.",
+      "Change the style of the video to a paper cut collage: bold black " +
+      "outlines, flat layered paper shapes, visible craft texture, warm " +
+      "muted colors.",
   },
   {
     id: "lego",
@@ -73,7 +73,13 @@ const EFFECTS = [
       "face, and claw hands, and the room is built entirely from glossy " +
       "plastic LEGO bricks with visible round studs on every surface.",
   },
-  { id: "custom", label: "Rainbow ✨", prompt: null },
+  {
+    id: "glitch",
+    label: "Glitch",
+    prompt:
+      "Change the style of the video to a digital glitch aesthetic: RGB " +
+      "split, blocky compression artifacts, scan lines, neon color bleed.",
+  },
 ];
 let effect = "movie3d";
 
@@ -81,9 +87,9 @@ const EFFECT_PALETTES = {
   movie3d: ["#ffb36b", "#ff6f91"],
   anime: ["#78d9ff", "#ff8bd8"],
   cyberpunk: ["#00f5ff", "#ff2bd6"],
-  watercolor: ["#a5d8ff", "#d8b4fe"],
+  paper: ["#f4c97a", "#e8846b"],
   lego: ["#ffe14d", "#ff5f57"],
-  custom: ["#ff6b9d", "#7cddff"],
+  glitch: ["#00ffd5", "#ff3b6a"],
 };
 
 // Small reusable buffers keep the keyless effects fast enough for live video.
@@ -127,6 +133,365 @@ const brickPattern = createPattern(18, (c, size) => {
   c.fill();
 });
 
+// ---- WebGL shader effects (paper cut + glitch) ----
+const VERTEX_SHADER = `
+  attribute vec2 a_pos;
+  varying vec2 v_uv;
+  void main() {
+    v_uv = a_pos * 0.5 + 0.5;
+    gl_Position = vec4(a_pos, 0.0, 1.0);
+  }
+`;
+
+const PAPER_CUT_SHADER = `
+  precision mediump float;
+  uniform sampler2D u_tex;
+  uniform vec2 u_texel;
+  varying vec2 v_uv;
+
+  float luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+  }
+
+  void main() {
+    vec2 uv = v_uv;
+
+    vec3 c = texture2D(u_tex, uv).rgb;
+    vec3 cL = texture2D(u_tex, uv + vec2(-u_texel.x, 0.0)).rgb;
+    vec3 cR = texture2D(u_tex, uv + vec2(u_texel.x, 0.0)).rgb;
+    vec3 cU = texture2D(u_tex, uv + vec2(0.0, -u_texel.y)).rgb;
+    vec3 cD = texture2D(u_tex, uv + vec2(0.0, u_texel.y)).rgb;
+
+    float edge = abs(luma(cL) - luma(cR)) + abs(luma(cU) - luma(cD));
+    edge = smoothstep(0.07, 0.32, edge);
+
+    float levels = 6.0;
+    vec3 posterized = floor(c * levels + 0.5) / levels;
+    posterized = mix(posterized, c, 0.12);
+    posterized *= vec3(1.03, 0.98, 0.92);
+
+    float lum = luma(posterized);
+    float dots = sin((uv.x + uv.y * 0.45) * 210.0) * sin((uv.x * 0.65 - uv.y) * 210.0);
+    float halftone = step(0.0, dots) * step(lum, 0.52) * 0.22;
+
+    vec3 col = posterized - halftone;
+    col = mix(col, vec3(0.03, 0.02, 0.05), edge * 0.94);
+
+    float grain = fract(sin(dot(uv * 900.0, vec2(12.9898, 78.233))) * 43758.5453);
+    col += (grain - 0.5) * 0.035;
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const GLITCH_SHADER = `
+  precision mediump float;
+  uniform sampler2D u_tex;
+  uniform vec2 u_resolution;
+  uniform vec2 u_texel;
+  uniform float u_time;
+  uniform float u_velocity;
+  varying vec2 v_uv;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  void main() {
+    vec2 uv = v_uv;
+    float v = clamp(u_velocity, 0.0, 1.0);
+    float intensity = 0.25 + v * 0.75;
+
+    float row = floor(uv.y * u_resolution.y);
+    float tick = floor(u_time * (10.0 + v * 18.0));
+    float blockSeed = hash(vec2(tick, row));
+    float glitchRow = step(0.88 - v * 0.18, blockSeed);
+
+    float xShift = (hash(vec2(row, tick)) - 0.5) * 0.09 * intensity * glitchRow;
+    float yShift = (hash(vec2(row + 17.0, tick)) - 0.5) * 0.018 * glitchRow;
+
+    vec2 uvR = uv + vec2(xShift + 0.005 * intensity, yShift);
+    vec2 uvG = uv + vec2(xShift, yShift);
+    vec2 uvB = uv - vec2(xShift + 0.005 * intensity, yShift);
+
+    if (glitchRow > 0.5 && hash(vec2(row, tick * 0.37)) > 0.55) {
+      float blocks = 28.0;
+      float bx = floor(uv.x * blocks) / blocks;
+      float jitter = hash(vec2(bx, row + tick)) / blocks;
+      uvR.x = bx + jitter;
+      uvG.x = uvR.x;
+      uvB.x = uvR.x;
+    }
+
+    vec3 col = vec3(
+      texture2D(u_tex, uvR).r,
+      texture2D(u_tex, uvG).g,
+      texture2D(u_tex, uvB).b
+    );
+
+    col *= 0.82 + 0.18 * sin(uv.y * u_resolution.y * 3.14159);
+    col += (hash(uv * u_resolution + u_time) - 0.5) * 0.1 * intensity * glitchRow;
+
+    float burst = step(0.965 - v * 0.12, hash(vec2(tick * 0.11, row * 0.07)));
+    col = mix(col, col.bgr, glitchRow * 0.35 + burst * 0.25);
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function compileShader(gl, type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    console.error(gl.getShaderInfoLog(shader));
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function createProgram(gl, vsSource, fsSource) {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSource);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource);
+  if (!vs || !fs) return null;
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error(gl.getProgramInfoLog(program));
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+function createGlEffectRenderer(w, h) {
+  const glCanvas = document.createElement("canvas");
+  // Size must be set before getContext — changing width/height later resets GL.
+  glCanvas.width = w;
+  glCanvas.height = h;
+  const gl =
+    glCanvas.getContext("webgl", {
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: true,
+      alpha: false,
+    }) ||
+    glCanvas.getContext("experimental-webgl", {
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: true,
+      alpha: false,
+    });
+  if (!gl) {
+    console.warn("WebGL unavailable — paper/glitch will fall back to camera.");
+    return null;
+  }
+
+  gl.viewport(0, 0, w, h);
+
+  const paperProgram = createProgram(gl, VERTEX_SHADER, PAPER_CUT_SHADER);
+  const glitchProgram = createProgram(gl, VERTEX_SHADER, GLITCH_SHADER);
+  if (!paperProgram && !glitchProgram) return null;
+
+  const quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(
+    gl.ARRAY_BUFFER,
+    new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+    gl.STATIC_DRAW
+  );
+
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  function bindProgram(program) {
+    gl.useProgram(program);
+    const pos = gl.getAttribLocation(program, "a_pos");
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.uniform1i(gl.getUniformLocation(program, "u_tex"), 0);
+    return {
+      texel: gl.getUniformLocation(program, "u_texel"),
+      time: gl.getUniformLocation(program, "u_time"),
+      resolution: gl.getUniformLocation(program, "u_resolution"),
+      velocity: gl.getUniformLocation(program, "u_velocity"),
+    };
+  }
+
+  const paperUniforms = paperProgram ? bindProgram(paperProgram) : null;
+  const glitchUniforms = glitchProgram ? bindProgram(glitchProgram) : null;
+
+  // Some browsers won't composite an offscreen WebGL canvas onto 2D reliably.
+  glCanvas.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+  document.body.appendChild(glCanvas);
+
+  return {
+    canvas: glCanvas,
+    gl,
+    quad,
+    paperProgram,
+    glitchProgram,
+    paperUniforms,
+    glitchUniforms,
+    texture,
+    ready: true,
+  };
+}
+
+let glFx = null;
+let glFxWidth = 0;
+let glFxHeight = 0;
+let glFxUnavailable = false;
+
+function destroyGlFx() {
+  if (!glFx) return;
+  const { gl, canvas: rendererCanvas, quad, texture, paperProgram, glitchProgram } = glFx;
+  gl.deleteBuffer(quad);
+  gl.deleteTexture(texture);
+  if (paperProgram) gl.deleteProgram(paperProgram);
+  if (glitchProgram) gl.deleteProgram(glitchProgram);
+  rendererCanvas.remove();
+  glFx = null;
+  glFxWidth = 0;
+  glFxHeight = 0;
+}
+
+function ensureGlFx(w, h) {
+  if (glFx?.ready && glFxWidth === w && glFxHeight === h) return glFx;
+  if (glFxUnavailable) return null;
+  destroyGlFx();
+  glFx = createGlEffectRenderer(w, h);
+  if (glFx?.ready) {
+    glFxWidth = w;
+    glFxHeight = h;
+  } else {
+    glFxUnavailable = true;
+    glFxWidth = 0;
+    glFxHeight = 0;
+  }
+  return glFx;
+}
+
+function uploadVideoTexture(renderer, video, w, h) {
+  const { gl, texture } = renderer;
+  // Upload via the same mirrored 2D path as the Canvas effects — more reliable
+  // than texImage2D(video) across browsers (especially Safari).
+  if (pixelCanvas.width !== w || pixelCanvas.height !== h) {
+    pixelCanvas.width = w;
+    pixelCanvas.height = h;
+  }
+  drawMirrored(pixelCtx, w, h, video);
+
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pixelCanvas);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+}
+
+function drawWebGLEffect(effectId, w, h, t, velocity) {
+  if (video.readyState < 2) {
+    drawShaderFallback(effectId, w, h, t);
+    return false;
+  }
+
+  const renderer = ensureGlFx(w, h);
+  const program =
+    effectId === "paper" ? renderer?.paperProgram : renderer?.glitchProgram;
+  const uniforms =
+    effectId === "paper" ? renderer?.paperUniforms : renderer?.glitchUniforms;
+
+  if (!renderer?.ready || !program || !uniforms) {
+    drawShaderFallback(effectId, w, h, t);
+    return false;
+  }
+
+  uploadVideoTexture(renderer, video, w, h);
+  const { gl, quad, texture } = renderer;
+
+  gl.viewport(0, 0, w, h);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.useProgram(program);
+  const pos = gl.getAttribLocation(program, "a_pos");
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.enableVertexAttribArray(pos);
+  gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform1i(gl.getUniformLocation(program, "u_tex"), 0);
+  gl.uniform2f(uniforms.texel, 1 / w, 1 / h);
+
+  if (effectId === "glitch") {
+    gl.uniform2f(uniforms.resolution, w, h);
+    gl.uniform1f(uniforms.time, t);
+    gl.uniform1f(uniforms.velocity, velocity);
+  }
+
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  if (gl.getError() !== gl.NO_ERROR) {
+    drawShaderFallback(effectId, w, h, t);
+    return false;
+  }
+
+  ctx.drawImage(renderer.canvas, 0, 0, w, h);
+  return true;
+}
+
+function drawShaderFallback(effectId, w, h, t) {
+  if (effectId === "paper") {
+    drawPixelStyle("paper", w, h);
+    ctx.save();
+    ctx.globalAlpha *= 0.18;
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = halftonePattern;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+    return;
+  }
+  drawGlitchFallback(w, h, t);
+}
+
+function drawGlitchFallback(w, h, t) {
+  const { pw, ph } = preparePixelFrame(w, h, 320, "saturate(1.2) contrast(1.1)");
+  const slices = 18;
+  const sourceSlice = ph / slices;
+  const destinationSlice = h / slices;
+  const intensity = 0.25 + handVelocity * 0.75;
+  ctx.save();
+  for (let i = 0; i < slices; i++) {
+    const offset = Math.sin(t * 3.1 + i * 0.8) * 18 * intensity;
+    const channel = i % 3;
+    ctx.globalCompositeOperation = channel === 0 ? "screen" : "source-over";
+    ctx.filter = channel === 1 ? "hue-rotate(90deg)" : channel === 2 ? "hue-rotate(-90deg)" : "none";
+    ctx.drawImage(
+      pixelCanvas,
+      0,
+      i * sourceSlice,
+      pw,
+      sourceSlice + 1,
+      offset + (channel - 1) * 4 * intensity,
+      i * destinationSlice,
+      w,
+      destinationSlice + 2
+    );
+  }
+  ctx.filter = "none";
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha *= 0.35;
+  ctx.fillStyle = scanlinePattern;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
 const LOCAL_PARTICLES = Array.from({ length: 18 }, (_, i) => ({
   u: ((i * 47) % 101) / 100,
   v: ((i * 71 + 13) % 97) / 96,
@@ -156,6 +521,9 @@ const MAX_LOST_FRAMES = 25;
 // real reposition rather than a mis-detection during hand overlap.
 const JUMP_CONFIRM_FRAMES = 2;
 let jumpFrames = 0;
+// Normalized 0..1 — drives glitch intensity when the finger frame moves.
+let handVelocity = 0;
+let lastQuadCenter = null;
 
 let landmarker = null;
 let lastVideoTime = -1;
@@ -163,9 +531,9 @@ let lastResults = null;
 
 function currentPrompt() {
   const e = EFFECTS.find((x) => x.id === effect);
-  if (e?.prompt) return e.prompt;
   return (
     customPrompt.trim() ||
+    e?.prompt ||
     "Transform the person into a 3D animated movie character."
   );
 }
@@ -190,9 +558,6 @@ function setEffect(id) {
   toolbar.querySelectorAll("button").forEach((b) => {
     b.classList.toggle("active", b.dataset.id === id);
   });
-  if (id === "custom" && apiKey && !customPrompt.trim()) {
-    document.getElementById("key-panel").classList.remove("hidden");
-  }
   pushPrompt();
 }
 
@@ -296,6 +661,7 @@ async function init() {
 
   let stream;
   if (DEMO) {
+    statusText.textContent = "Starting demo…";
     stream = makeDemoStream();
   } else {
     statusText.textContent = "Loading hand tracker…";
@@ -323,7 +689,12 @@ async function init() {
     cameraStream = stream;
   }
   video.srcObject = stream;
-  await new Promise((res) => (video.onloadedmetadata = res));
+  if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
+    await new Promise((resolve, reject) => {
+      video.addEventListener("loadedmetadata", resolve, { once: true });
+      video.addEventListener("error", () => reject(video.error), { once: true });
+    });
+  }
   await video.play();
 
   canvas.width = video.videoWidth;
@@ -422,6 +793,17 @@ function quadBounds(q) {
     width: Math.max(...xs) - Math.min(...xs),
     height: Math.max(...ys) - Math.min(...ys),
   };
+}
+
+function updateHandVelocity(q) {
+  const cx = q.reduce((s, p) => s + p.x, 0) / 4;
+  const cy = q.reduce((s, p) => s + p.y, 0) / 4;
+  if (lastQuadCenter) {
+    const moved = Math.hypot(cx - lastQuadCenter.x, cy - lastQuadCenter.y);
+    const instant = Math.min(1, moved / (canvas.width * 0.07));
+    handVelocity = handVelocity * 0.82 + instant * 0.18;
+  }
+  lastQuadCenter = { x: cx, y: cy };
 }
 
 function fillEffectWash(w, h, colors, alpha = 0.2) {
@@ -562,6 +944,17 @@ function drawPixelStyle(style, w, h) {
         data[i] = base + glow * (gy >= gx ? 1 : 0.28);
         data[i + 1] = base + glow * 0.82;
         data[i + 2] = base + glow * (gx > gy ? 1 : 0.52);
+      } else if (style === "paper") {
+        const step = 42;
+        const warm = (v) => Math.min(255, v * 1.03 + 8);
+        data[i] = warm(Math.round(source[i] / step) * step);
+        data[i + 1] = warm(Math.round(source[i + 1] / step) * step * 0.98);
+        data[i + 2] = warm(Math.round(source[i + 2] / step) * step * 0.92);
+        if (edge > 38) {
+          data[i] = 8;
+          data[i + 1] = 6;
+          data[i + 2] = 12;
+        }
       } else {
         const grain = ((x * 17 + y * 29) % 13) - 6;
         const step = 26;
@@ -643,16 +1036,10 @@ function drawLocalEffect(q, w, h) {
       ctx.restore();
       drawCuteParticles(q, t);
       break;
-    case "watercolor":
-      drawPixelStyle("watercolor", w, h);
-      fillEffectWash(w, h, palette, 0.12);
-      ctx.save();
-      ctx.globalAlpha *= 0.58;
-      ctx.globalCompositeOperation = "multiply";
-      ctx.fillStyle = paperPattern;
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-      drawCuteParticles(q, t);
+    case "paper":
+      if (drawWebGLEffect("paper", w, h, t, handVelocity)) {
+        fillEffectWash(w, h, palette, 0.06);
+      }
       break;
     case "lego":
       drawPixelated(w, h);
@@ -664,10 +1051,10 @@ function drawLocalEffect(q, w, h) {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
       break;
-    case "custom":
-      drawPrismSlices(w, h, t);
-      fillEffectWash(w, h, palette, 0.2);
-      drawCuteParticles(q, t, true);
+    case "glitch":
+      if (drawWebGLEffect("glitch", w, h, t, handVelocity)) {
+        fillEffectWash(w, h, palette, 0.1);
+      }
       break;
     case "movie3d":
     default:
@@ -694,7 +1081,7 @@ function applyEffect(q) {
     // into the AI world, staying registered as hands move.
     drawMirrored(ctx, w, h, lucyVid);
   } else {
-    // Keyless mode: animated Canvas effects, with no remote inference or cost.
+    // Keyless mode: local Canvas/WebGL effects with no remote inference.
     drawLocalEffect(q, w, h);
   }
 
@@ -775,6 +1162,7 @@ function loop() {
       jumpFrames = 0;
       corners = targetQuad;
       presence = Math.min(1, presence + 0.12);
+      updateHandVelocity(corners);
     } else {
       const moved =
         targetQuad.reduce((s, p, i) => s + dist(p, corners[i]), 0) / 4;
@@ -798,10 +1186,14 @@ function loop() {
         presence = Math.min(1, presence + 0.12);
       }
     }
+    updateHandVelocity(corners);
   } else if (corners && ++lostFrames <= MAX_LOST_FRAMES) {
     // Brief tracking dropout: hold the last quad instead of fading.
     presence = Math.min(1, presence + 0.12);
+    updateHandVelocity(corners);
   } else {
+    handVelocity *= 0.9;
+    lastQuadCenter = null;
     presence = Math.max(0, presence - 0.05);
     if (presence === 0) {
       corners = null;

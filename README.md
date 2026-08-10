@@ -76,10 +76,10 @@ returned AI stream inside the MediaPipe-tracked finger frame. Style buttons
 update the running AI session without reconnecting.
 
 A Decart API key is required only for the generative AI stream. Without one,
-live mode provides six distinct animated Canvas effects: cinematic candy color,
-anime halftones, cyberpunk neon, watercolor texture, a block mosaic, and a
-rainbow sparkle mode. Camera capture, hand tracking, compositing, and these
-presets are free and make no paid API calls. The recorded mode separately
+live mode provides six local presets — including WebGL **paper cut** and
+**motion-reactive glitch** shaders alongside Canvas effects. Camera
+capture, hand tracking, compositing, and these presets are free and make no
+paid API calls. The recorded mode separately
 requires a Gemini API key only when using its Gemini restyle step; its
 placeholder mode is also free.
 
