@@ -147,38 +147,93 @@ const PAPER_CUT_SHADER = `
   precision mediump float;
   uniform sampler2D u_tex;
   uniform vec2 u_texel;
+  uniform vec2 u_resolution;
+  uniform vec2 u_motion;
   varying vec2 v_uv;
 
   float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
   }
 
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  vec3 softSample(vec2 uv) {
+    vec2 d = u_texel * 1.6;
+    return texture2D(u_tex, uv).rgb * 0.4
+      + texture2D(u_tex, uv + vec2(d.x, 0.0)).rgb * 0.15
+      + texture2D(u_tex, uv - vec2(d.x, 0.0)).rgb * 0.15
+      + texture2D(u_tex, uv + vec2(0.0, d.y)).rgb * 0.15
+      + texture2D(u_tex, uv - vec2(0.0, d.y)).rgb * 0.15;
+  }
+
+  vec3 paperColor(vec2 uv) {
+    vec3 c = texture2D(u_tex, uv).rgb;
+    float y = luma(c);
+
+    // Keep the source hue, but compress it into a small family of printable
+    // cardstock colors. Quantizing luminance separately makes broad shapes
+    // read as physical layers instead of a digital posterize filter.
+    float tone = floor(y * 5.0 + 0.5) / 5.0;
+    vec3 chroma = c - vec3(y);
+    chroma = floor(chroma * 6.0 + 0.5) / 6.0;
+    vec3 paper = vec3(tone) + chroma * 0.72;
+    paper = floor(paper * 9.0 + 0.5) / 9.0;
+    return clamp(paper * vec3(1.055, 1.0, 0.91) + vec3(0.018, 0.012, 0.0), 0.0, 1.0);
+  }
+
   void main() {
     vec2 uv = v_uv;
 
-    vec3 c = texture2D(u_tex, uv).rgb;
-    vec3 cL = texture2D(u_tex, uv + vec2(-u_texel.x, 0.0)).rgb;
-    vec3 cR = texture2D(u_tex, uv + vec2(u_texel.x, 0.0)).rgb;
-    vec3 cU = texture2D(u_tex, uv + vec2(0.0, -u_texel.y)).rgb;
-    vec3 cD = texture2D(u_tex, uv + vec2(0.0, u_texel.y)).rgb;
+    vec3 smoothColor = softSample(uv);
+    float layer = floor(luma(smoothColor) * 5.0 + 0.5) / 5.0;
 
-    float edge = abs(luma(cL) - luma(cR)) + abs(luma(cU) - luma(cD));
-    edge = smoothstep(0.07, 0.32, edge);
+    // Brighter layers sit fractionally closer to the viewer. Moving the hand
+    // frame nudges those layers in opposite directions, like a loose collage.
+    vec2 parallax = u_motion * (layer - 0.5) * 0.012;
+    vec2 paperUv = clamp(uv + parallax, vec2(0.0), vec2(1.0));
+    vec3 col = paperColor(paperUv);
 
-    float levels = 6.0;
-    vec3 posterized = floor(c * levels + 0.5) / levels;
-    posterized = mix(posterized, c, 0.12);
-    posterized *= vec3(1.03, 0.98, 0.92);
+    vec2 fine = u_texel * 1.8;
+    vec2 shadowStep = u_texel * vec2(5.5, 6.5);
+    vec3 region = paperColor(paperUv);
+    float cut = 0.0;
+    cut = max(cut, length(region - paperColor(paperUv + vec2(fine.x, 0.0))));
+    cut = max(cut, length(region - paperColor(paperUv - vec2(fine.x, 0.0))));
+    cut = max(cut, length(region - paperColor(paperUv + vec2(0.0, fine.y))));
+    cut = max(cut, length(region - paperColor(paperUv - vec2(0.0, fine.y))));
+    cut = smoothstep(0.055, 0.24, cut);
 
-    float lum = luma(posterized);
-    float dots = sin((uv.x + uv.y * 0.45) * 210.0) * sin((uv.x * 0.65 - uv.y) * 210.0);
-    float halftone = step(0.0, dots) * step(lum, 0.52) * 0.22;
+    // A dark contact shadow down/right and a thin paper edge up/left sell the
+    // illusion that each color region is a separately cut piece of cardstock.
+    float contactShadow = smoothstep(
+      0.07,
+      0.32,
+      length(region - paperColor(clamp(paperUv - shadowStep, vec2(0.0), vec2(1.0))))
+    );
+    float edgeLight = smoothstep(
+      0.07,
+      0.3,
+      length(region - paperColor(clamp(paperUv + shadowStep * 0.48, vec2(0.0), vec2(1.0))))
+    );
+    col *= 1.0 - contactShadow * 0.16;
+    col += vec3(1.0, 0.94, 0.78) * edgeLight * 0.085;
+    col = mix(col, vec3(0.075, 0.055, 0.06), cut * 0.44);
 
-    vec3 col = posterized - halftone;
-    col = mix(col, vec3(0.03, 0.02, 0.05), edge * 0.94);
+    // Fine stationary fibers and sparse pulp flecks. Screen-space texture is
+    // intentionally subtle so it reads as material rather than video noise.
+    vec2 px = uv * u_resolution;
+    float grain = hash(floor(px * vec2(0.48, 0.9)));
+    float longFiber = sin(
+      px.y * 0.82 + hash(vec2(floor(px.x / 18.0), floor(px.y / 31.0))) * 6.2831
+    );
+    float fleck = smoothstep(0.965, 0.995, hash(floor(px / 3.5)));
+    col += (grain - 0.5) * 0.026 + longFiber * 0.007;
+    col -= fleck * 0.045;
 
-    float grain = fract(sin(dot(uv * 900.0, vec2(12.9898, 78.233))) * 43758.5453);
-    col += (grain - 0.5) * 0.035;
+    // Warm ivory glaze ties unrelated source colors into one paper stock.
+    col = mix(col, col * vec3(1.035, 1.0, 0.94) + vec3(0.012, 0.008, 0.0), 0.45);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -325,6 +380,7 @@ function createGlEffectRenderer(w, h) {
       time: gl.getUniformLocation(program, "u_time"),
       resolution: gl.getUniformLocation(program, "u_resolution"),
       velocity: gl.getUniformLocation(program, "u_velocity"),
+      motion: gl.getUniformLocation(program, "u_motion"),
     };
   }
 
@@ -429,7 +485,10 @@ function drawWebGLEffect(effectId, w, h, t, velocity) {
   gl.uniform1i(gl.getUniformLocation(program, "u_tex"), 0);
   gl.uniform2f(uniforms.texel, 1 / w, 1 / h);
 
-  if (effectId === "glitch") {
+  if (effectId === "paper") {
+    gl.uniform2f(uniforms.resolution, w, h);
+    gl.uniform2f(uniforms.motion, handMotion.x, handMotion.y);
+  } else if (effectId === "glitch") {
     gl.uniform2f(uniforms.resolution, w, h);
     gl.uniform1f(uniforms.time, t);
     gl.uniform1f(uniforms.velocity, velocity);
@@ -450,9 +509,9 @@ function drawShaderFallback(effectId, w, h, t) {
   if (effectId === "paper") {
     drawPixelStyle("paper", w, h);
     ctx.save();
-    ctx.globalAlpha *= 0.18;
+    ctx.globalAlpha *= 0.22;
     ctx.globalCompositeOperation = "multiply";
-    ctx.fillStyle = halftonePattern;
+    ctx.fillStyle = paperPattern;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
     return;
@@ -523,6 +582,7 @@ const JUMP_CONFIRM_FRAMES = 2;
 let jumpFrames = 0;
 // Normalized 0..1 — drives glitch intensity when the finger frame moves.
 let handVelocity = 0;
+let handMotion = { x: 0, y: 0 };
 let lastQuadCenter = null;
 
 let landmarker = null;
@@ -799,9 +859,15 @@ function updateHandVelocity(q) {
   const cx = q.reduce((s, p) => s + p.x, 0) / 4;
   const cy = q.reduce((s, p) => s + p.y, 0) / 4;
   if (lastQuadCenter) {
-    const moved = Math.hypot(cx - lastQuadCenter.x, cy - lastQuadCenter.y);
+    const dx = cx - lastQuadCenter.x;
+    const dy = cy - lastQuadCenter.y;
+    const moved = Math.hypot(dx, dy);
     const instant = Math.min(1, moved / (canvas.width * 0.07));
     handVelocity = handVelocity * 0.82 + instant * 0.18;
+    const motionX = Math.max(-1, Math.min(1, dx / (canvas.width * 0.035)));
+    const motionY = Math.max(-1, Math.min(1, dy / (canvas.height * 0.035)));
+    handMotion.x = handMotion.x * 0.78 + motionX * 0.22;
+    handMotion.y = handMotion.y * 0.78 + motionY * 0.22;
   }
   lastQuadCenter = { x: cx, y: cy };
 }
@@ -1038,7 +1104,7 @@ function drawLocalEffect(q, w, h) {
       break;
     case "paper":
       if (drawWebGLEffect("paper", w, h, t, handVelocity)) {
-        fillEffectWash(w, h, palette, 0.06);
+        fillEffectWash(w, h, palette, 0.04);
       }
       break;
     case "lego":
@@ -1193,6 +1259,8 @@ function loop() {
     updateHandVelocity(corners);
   } else {
     handVelocity *= 0.9;
+    handMotion.x *= 0.86;
+    handMotion.y *= 0.86;
     lastQuadCenter = null;
     presence = Math.max(0, presence - 0.05);
     if (presence === 0) {

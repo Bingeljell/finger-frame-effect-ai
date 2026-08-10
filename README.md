@@ -76,8 +76,9 @@ returned AI stream inside the MediaPipe-tracked finger frame. Style buttons
 update the running AI session without reconnecting.
 
 A Decart API key is required only for the generative AI stream. Without one,
-live mode provides six local presets — including WebGL **paper cut** and
-**motion-reactive glitch** shaders alongside Canvas effects. Camera
+live mode provides six local presets — including a layered-cardstock WebGL
+**paper cut** treatment and a **motion-reactive glitch** shader alongside
+Canvas effects. Camera
 capture, hand tracking, compositing, and these presets are free and make no
 paid API calls. The recorded mode separately
 requires a Gemini API key only when using its Gemini restyle step; its
