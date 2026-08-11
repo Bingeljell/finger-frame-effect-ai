@@ -107,6 +107,27 @@
     #live-pill.error .dot { background: #ff6b5e; animation: none; }
     #live-pill.local .dot { background: #c084fc; }
 
+    #diagnostics {
+      position: fixed;
+      top: 58px;
+      left: 16px;
+      z-index: 7;
+      display: none;
+      min-width: 250px;
+      padding: 11px 13px;
+      border: 1px solid rgba(255,255,255,0.13);
+      border-radius: 12px;
+      background: rgba(10,10,14,0.82);
+      color: rgba(255,255,255,0.82);
+      box-shadow: 0 12px 30px rgba(0,0,0,0.25);
+      backdrop-filter: blur(12px);
+      pointer-events: none;
+      white-space: pre;
+      font: 10.5px/1.48 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      letter-spacing: 0.025em;
+    }
+    #diagnostics.visible { display: block; }
+
     #key-btn {
       position: fixed;
       top: 16px;
@@ -262,6 +283,7 @@
   </div>
 
   <div id="live-pill"><span class="dot"></span><span id="live-text">LIVE</span></div>
+  <pre id="diagnostics" aria-hidden="true"></pre>
 
   <a id="recorded-link" href="index.html">🎬 Recorded mode</a>
 
@@ -294,6 +316,6 @@
     </p>
   </div>
 
-  <script type="module" src="live.js?v=4"></script>
+  <script type="module" src="live.js?v=6"></script>
 </body>
 </html>

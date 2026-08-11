@@ -2,6 +2,7 @@ import {
   HandLandmarker,
   FilesetResolver,
 } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { createRendererDiagnostics } from "./webgl/diagnostics.js";
 
 const WASM_URL =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
@@ -28,6 +29,10 @@ const hintEl = document.getElementById("hint");
 const toolbar = document.getElementById("toolbar");
 const livePill = document.getElementById("live-pill");
 const liveText = document.getElementById("live-text");
+const diagnostics = createRendererDiagnostics(
+  document.getElementById("diagnostics"),
+  { visible: new URLSearchParams(location.search).has("debug") }
+);
 
 // Each effect is a live style prompt for Lucy 2.5, phrased per Decart's
 // prompt templates ("Change the style of the video to <description>." with
@@ -82,6 +87,7 @@ const EFFECTS = [
   },
 ];
 let effect = "movie3d";
+let activeRendererPath = "Canvas 2D camera";
 
 const EFFECT_PALETTES = {
   movie3d: ["#ffb36b", "#ff6f91"],
@@ -746,8 +752,8 @@ async function init() {
       },
       audio: false,
     });
-    cameraStream = stream;
   }
+  cameraStream = stream;
   video.srcObject = stream;
   if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
     await new Promise((resolve, reject) => {
@@ -1079,6 +1085,7 @@ function drawPrismSlices(w, h, t) {
 function drawLocalEffect(q, w, h) {
   const t = performance.now() / 1000;
   const palette = EFFECT_PALETTES[effect];
+  activeRendererPath = "Canvas 2D effect";
 
   switch (effect) {
     case "anime":
@@ -1104,7 +1111,10 @@ function drawLocalEffect(q, w, h) {
       break;
     case "paper":
       if (drawWebGLEffect("paper", w, h, t, handVelocity)) {
+        activeRendererPath = "WebGL1 shader -> Canvas 2D";
         fillEffectWash(w, h, palette, 0.04);
+      } else {
+        activeRendererPath = "Canvas 2D shader fallback";
       }
       break;
     case "lego":
@@ -1119,7 +1129,10 @@ function drawLocalEffect(q, w, h) {
       break;
     case "glitch":
       if (drawWebGLEffect("glitch", w, h, t, handVelocity)) {
+        activeRendererPath = "WebGL1 shader -> Canvas 2D";
         fillEffectWash(w, h, palette, 0.1);
+      } else {
+        activeRendererPath = "Canvas 2D shader fallback";
       }
       break;
     case "movie3d":
@@ -1142,6 +1155,7 @@ function applyEffect(q) {
   ctx.globalAlpha = presence;
 
   if (lucyLive && lucyVid.readyState >= 2) {
+    activeRendererPath = "Lucy WebRTC -> Canvas 2D";
     // The live AI stream is a full-frame transform of the same camera feed —
     // draw it mirrored and screen-aligned so the finger frame is a window
     // into the AI world, staying registered as hands move.
@@ -1206,6 +1220,7 @@ function loop() {
   const h = canvas.height;
 
   // Base layer: mirrored camera feed.
+  activeRendererPath = "Canvas 2D camera";
   drawMirrored(ctx, w, h);
 
   // Run detection once per new video frame.
@@ -1276,6 +1291,17 @@ function loop() {
   }
 
   hintEl.classList.toggle("hidden", presence > 0.5);
+
+  diagnostics.sample(performance.now(), {
+    source: lucyLive ? "Decart Lucy" : "Local camera",
+    effect: EFFECTS.find((item) => item.id === effect)?.label || effect,
+    renderer: activeRendererPath,
+    inputWidth: video.videoWidth,
+    inputHeight: video.videoHeight,
+    inputFps: cameraStream?.getVideoTracks()[0]?.getSettings().frameRate || 0,
+    renderWidth: canvas.width,
+    renderHeight: canvas.height,
+  });
 
   requestAnimationFrame(loop);
 }
